@@ -170,6 +170,40 @@ gone). The Pi 3 wants the official 5.1V 2.5A supply with its fixed cable.
 offline, every reboot restarts the clock from the last saved time, so it falls a little
 further behind each time. By the end of the six days it was hours slow.
 
+## Git's background housekeeping is off (recorded 2026-12-17, after 42 hours of stale prices)
+
+The Pi's checkout carries two local settings that a fresh clone will not have:
+
+```sh
+git config gc.auto 0
+git config maintenance.auto false
+```
+
+**What went wrong on 2026-12-16.** At 01:00 the hourly `git pull` brought down that
+day's "rebuild area pages" commit — the 51st pack in the checkout, one over the limit
+at which git tidies up after itself. Git started that tidy-up in the background in the
+same second; it held the lock on `HEAD`, and the pull died with "cannot lock ref
+'HEAD'" after updating 121 files but before recording the new commit. Every run after
+that refused to pull ("Your index contains uncommitted changes") and gave up within 90
+seconds — the runner has no way out of that state by itself. Prices were stale from
+00:04 on 16 Dec to 18:03 on 17 Dec. With the two settings above, a pull no longer
+starts anything in the background, so the collision cannot happen again.
+
+**How to recognise and clear it.** `tail ~/fuel/fuel.log` shows that error every hour.
+In the checkout, under the runner's lock so the hourly run can't start mid-way:
+
+```sh
+git diff --cached origin/main --stat     # empty = the staged files ARE the commit it was pulling
+git rev-list --count origin/main..HEAD   # 0 = nothing unpushed
+git reset --soft origin/main             # only if both hold: moves HEAD, touches no file
+```
+
+**What it costs.** Nothing tidies the checkout now. It grows by about 12 MB a day
+(5,100 loose objects and 51 packs on the day this was switched off) against 24 GB
+free, so there is no hurry — but a `git gc` by hand is owed at some point. It is a
+long, CPU-heavy job on a Pi: leave it until the power supply is sorted (see "Check the
+power while you're there" above).
+
 ## The rest of the Pi setup
 
 Crontab entries, the network watchdog, and the wifi power-save setting are documented

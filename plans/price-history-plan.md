@@ -21,8 +21,10 @@
 > **Update 2026-12-18: §7 has been run.** The falling market arrived (unleaded peaked
 > at 174.9p on 4 Oct and was 148.2p by 18 Dec), so the archive finally held a full
 > cycle. The findings are in §7a; the scripts are `scripts/analysis/extract.mjs` and
-> `analyse.mjs`. One question is left open, and it cannot be answered from the
-> archive alone: whether pump prices lagged *wholesale* costs on the way down.
+> `analyse.mjs`. The one question the archive could not answer alone — whether pump
+> prices lagged *wholesale* costs on the way down — was taken up the same day with
+> outside price data (`wholesale.mjs`, §7a item 1b): yes for petrol, by about two
+> weeks more than on the way up; inconclusive for diesel.
 
 Every hour the Pi commits `data/prices.json` only when a price actually changed. That
 makes the git history an accidental archive of every price move on ~8,000 UK
@@ -176,7 +178,36 @@ the peak only 29% had cut within a week, 50% within two and 81% within four. But
 national average itself only came off 0.2p in that first week and 2.7p in four, so
 this is forecourts following a market that eased slowly, not proof they dragged their
 feet. Telling those apart needs the wholesale price and the duty changes, neither of
-which is in the archive. **Open.**
+which is in the archive — see 1b.
+
+**1b. Against wholesale — a lag both ways, about two weeks longer on the way down.**
+Tax first: duty and VAT did not change in the window. The 1p duty rise planned for
+1 September 2026 had been postponed, and the government's weekly road fuel prices file
+shows 52.95p and 20% in every week from July to mid-December, so the September surge
+was all market. (That file's pump prices also agree with the archive's national
+average to within 0.4p on average.) UK wholesale prices are licensed data, so the
+stand-ins are US spot petrol and diesel (New York Harbor, with the Gulf Coast as a
+second opinion) and Brent crude, converted to pence per litre at the day's exchange
+rate; the pump price is taken net of VAT and duty.
+
+Petrol at the pump matched a wholesale *rise* of a given size about 25 days later, and
+a wholesale *fall* of the same size about 37–40 days later. Both US markets agree (New
+York: 26 and 25 days for the first 2p and 5p up, 32 to 42 days across 2p to 20p down;
+Gulf Coast: 23 to 28 up, 36 to 49 down), and crude points the same way with a smaller
+gap (about 13 days up, 16 to 29 down). At the rate wholesale was falling in October
+and early November (0.4–0.5p a day), two extra weeks is roughly 6p a litre before
+VAT, 7p at the pump, for those weeks. The pass-through itself was not kept: the pump
+passed on 11.5p of a 13.7p wholesale rise and, by mid-December, 21.3p of a 27.6p fall
+— and it was still falling about 2.7p a week net with wholesale flat for three weeks,
+so it looked on course to complete. Slower, then, not incomplete.
+
+Two cautions. The *level* of the gap between the pump price and a stand-in is not a
+margin: it swung between 5p and 22p in July alone, before this cycle began, so no
+pence-per-litre "overcharge" is read off it — only timings, which do not depend on the
+level. And **diesel is inconclusive**: the two US markets disagree by a month on when
+diesel peaked, and by mid-December the pump had passed on only 14.6p of a 37p fall in
+the stand-in, which is either a long lag or a US price that had parted company with
+Europe. One cycle, one rise and one fall: indicative, not a law.
 
 **2. Who moves first — oil brands up, supermarkets down.** On the way up the oil
 brands led: Shell was half-way through its rise on 7 Sep, BP and Texaco on the 9th,

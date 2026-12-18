@@ -44,13 +44,27 @@ const COMMON = {
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function getToken() {
-  const r = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: { ...COMMON, "Content-Type": "application/json" },
-    body: JSON.stringify({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET }),
-  });
-  const text = await r.text();
+// No request may wait for ever. Node's fetch has no time limit of its own, so a
+// connection that stalls — accepted, then silent — would hang the run; and the Pi's
+// runner holds a lock while it works, so every later hourly run would be skipped
+// until someone noticed. A page normally arrives in 2-10 seconds.
+const REQUEST_TIMEOUT = 60 * 1000;
+const timedOut = e => e?.name === "TimeoutError" || e?.cause?.name === "TimeoutError";
+
+async function getToken(timeout = REQUEST_TIMEOUT) {
+  let r, text;
+  try {
+    r = await fetch(TOKEN_URL, {
+      method: "POST",
+      headers: { ...COMMON, "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET }),
+      signal: AbortSignal.timeout(timeout),
+    });
+    text = await r.text();
+  } catch (e) {
+    if (timedOut(e)) throw new Error(`Token request got no reply within ${timeout / 1000}s`);
+    throw e;
+  }
   if (!r.ok) throw new Error(`Token request failed: ${r.status} ${text.slice(0, 300)}`);
   const j = JSON.parse(text);
   const token = j?.data?.access_token || j.access_token;
@@ -74,14 +88,16 @@ const brief = text => {
 
 // One request for one page. Answers { rows }, { end: true }, or { problem } for a
 // reply worth asking for again. Throws only when asking again can't change the answer.
-async function askOnce(url, token, label, batch) {
+async function askOnce(url, token, label, batch, timeout) {
   let r, text;
   try {
     r = await fetch(`${url}?batch-number=${batch}`, {
       headers: { ...COMMON, "Authorization": `Bearer ${token}` },
+      signal: AbortSignal.timeout(timeout),   // covers the body too, not just the headers
     });
     text = await r.text();
   } catch (e) {
+    if (timedOut(e)) return { problem: `no reply within ${timeout / 1000}s` };
     return { problem: `no reply (${e.cause?.code || e.message})` };
   }
   // Asked for a page past the end, the API answers 404 "Requested batch N is not
@@ -102,12 +118,12 @@ async function askOnce(url, token, label, batch) {
   return { problem: `${r.status} but no rows: ${brief(text)}` };
 }
 
-async function fetchAll(url, token, label, waits = RETRY_WAITS) {
+async function fetchAll(url, token, label, waits = RETRY_WAITS, timeout = REQUEST_TIMEOUT) {
   const all = [];
   for (let batch = 1; batch <= 100; batch++) {
     let got;
     for (let tries = 0; ; tries++) {
-      got = await askOnce(url, token, label, batch);
+      got = await askOnce(url, token, label, batch, timeout);
       if (!got.problem) break;
       if (tries >= waits.length) {
         throw new Error(`${label} batch ${batch} failed ${tries + 1} times, last: ${got.problem}`);
@@ -370,7 +386,7 @@ async function main() {
 // Exported for the unit tests; the env check lives in main() so importing this file
 // costs nothing and touches nothing. Run only when invoked directly — on the Pi,
 // exactly as before.
-export { extractPrices, hoursOf, toMinutes, locOf, round5, fetchAll };
+export { extractPrices, hoursOf, toMinutes, locOf, round5, fetchAll, getToken };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(e => { console.error(e); process.exit(1); });

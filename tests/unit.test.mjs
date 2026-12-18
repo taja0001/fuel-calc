@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { extractPrices, hoursOf, toMinutes, fetchAll } from "../scripts/build-prices.mjs";
+import { createServer } from "node:http";
+import { extractPrices, hoursOf, toMinutes, fetchAll, getToken } from "../scripts/build-prices.mjs";
 import { dayRow } from "../scripts/build-index.mjs";
 import { recordCloses, histFor, attachHist, keyOf, loadState, saveState } from "../scripts/history.mjs";
 
@@ -298,4 +299,74 @@ test("fetchAll: a 404 on page 1, or a 401 anywhere, is raised at once — asking
   const denied = await feed([page(3), reply(401, { message: "token expired" })]);
   assert.match(denied.error.message, /info batch 2 failed: 401/);
   assert.deepEqual(denied.asked, [1, 2]);
+});
+
+
+// The time limit, against real sockets: a stub can't show that Node's fetch really
+// gives up on a connection that was accepted and then went quiet. Each handler below
+// answers one request; a handler that never answers is the fault being tested.
+const rowsBody = JSON.stringify({ data: [{ node_id: "a" }, { node_id: "b" }] });
+async function stalledFeed(handlers, run) {
+  const asked = [];
+  const server = createServer((req, res) => {
+    asked.push(Number(new URL(req.url, "http://x").searchParams.get("batch-number")));
+    (handlers.shift() || (r => r.writeHead(500).end("test feed ran out of replies")))(res);
+  });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const realLog = console.log;
+  console.log = () => {};
+  const started = Date.now();
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/pfs`;
+    return { ...(await run(url).then(rows => ({ rows }), error => ({ error }))), asked, ms: Date.now() - started };
+  } finally {
+    console.log = realLog;
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+  }
+}
+const silent = () => {};                                   // accepts the request, never replies
+const halfBody = res => { res.writeHead(200, { "Content-Type": "application/json" }); res.write('{"data":[{"node_'); };
+const good = res => res.writeHead(200, { "Content-Type": "application/json" }).end(rowsBody);
+const end404 = res => res.writeHead(404).end("{}");
+const LIMIT = 200;                                         // ms; the real one is 60 s
+
+test("time limit: a request the feed accepts and never answers is given up on and asked again", async () => {
+  const { rows, asked, ms } = await stalledFeed([silent, good, end404],
+    url => fetchAll(url, "token", "info", NO_WAIT, LIMIT));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(asked, [1, 1, 2]);
+  assert.ok(ms < 3000, `took ${ms} ms — the stalled request was not cut off`);
+});
+
+test("time limit: a reply that stalls half-way through its body is cut off too", async () => {
+  const { rows, asked, ms } = await stalledFeed([good, halfBody, good, end404],
+    url => fetchAll(url, "token", "info", NO_WAIT, LIMIT));
+  assert.equal(rows.length, 4);
+  assert.deepEqual(asked, [1, 2, 2, 3]);
+  assert.ok(ms < 3000, `took ${ms} ms`);
+});
+
+test("time limit: a feed that never answers fails the run in bounded time, saying why", async () => {
+  const { error, asked, ms } = await stalledFeed([silent, silent, silent],
+    url => fetchAll(url, "token", "info", NO_WAIT, LIMIT));
+  assert.match(error.message, /info batch 1 failed 3 times, last: no reply within 0\.2s$/);
+  assert.deepEqual(asked, [1, 1, 1]);
+  assert.ok(ms < 3000, `took ${ms} ms`);
+});
+
+test("time limit: the token request gives up as well", async () => {
+  const realFetch = globalThis.fetch;
+  // Stands in for a stalled connection: settles only when the request's own limit
+  // fires. The interval is the open socket — a real one keeps Node alive while it
+  // waits, and without it Node 20 sees nothing pending and abandons the test.
+  globalThis.fetch = (url, { signal }) => new Promise((_, reject) => {
+    const openSocket = setInterval(() => {}, 1000);
+    signal.addEventListener("abort", () => { clearInterval(openSocket); reject(signal.reason); });
+  });
+  try {
+    await assert.rejects(getToken(50), /Token request got no reply within 0\.05s/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

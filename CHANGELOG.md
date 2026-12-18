@@ -5,6 +5,31 @@ data, not changes, and aren't listed — there are hundreds of them by now.
 
 ---
 
+## 2026-12-18
+
+**The retry, seen for real.** The first top-of-the-hour run on the new fetcher met the
+feed's bad minute at 10:00: `info: batch 17 — 500 Maintainance - GOV.UK; asking again
+in 5s`, and five seconds later the page arrived. All 34 pages, 8,134 stations, pushed
+on the first attempt — where the same error at 09:00, on the old code, had thrown the
+attempt away and started again. The Pi had by then run 16 hours without a restart,
+every hourly push landing.
+
+**No step can hang any more.** The runner works under a lock, so a run that never
+ended would have silently skipped every run after it — and neither git nor Node limits
+how long it will wait on a connection that is accepted and then goes quiet. It had
+not happened; it was the last known way for the feed to stop without a word. Now
+every request to the API has 60 seconds (a timed-out page is simply asked for again),
+every git command 2 minutes, and the fetch as a whole 12. Tested against real stalled
+connections — silent before the reply, and silent half-way through one — on the Pi's
+Node 20 as well as here; in the sandbox with a fetcher that hangs and a "GitHub" that
+says nothing (13 scenarios, 66 checks); and on the Pi itself, where a run given a
+5-second limit was stopped three times by the real `timeout`, left nothing behind,
+and the ordinary run straight after pushed in 64 seconds. Details in `pi/README.md`
+("No step may wait for ever"). The browser tests also run locally again: Playwright's
+Chromium was missing on the Mac, and the whole suite now passes there, 87 of 87.
+
+---
+
 ## 2026-12-17
 
 **Forty-two hours of stale prices: git tripped over its own housekeeping.** No price

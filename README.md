@@ -100,6 +100,8 @@ Node 20+, no dependencies (uses the built-in `fetch`). It:
    seconds) rather than ending the run: the feed has a bad minute most hours, and an
    empty page is never the end of the data. If a page still fails, the run fails —
    a short list is not published.
+   Every request also has 60 seconds to answer: a connection that is accepted and
+   then goes quiet counts as a failed page, not a reason to wait for ever.
 3. Merges them by `node_id`, keeping open stations that have a location and at least
    one price.
 4. Discards records the feed gets wrong (see **Bad records** below).
@@ -280,7 +282,9 @@ idle wifi), makes its checkout an exact copy of GitHub (so nothing a cut-off run
 behind can block it), then runs the fetcher, commits/pushes, and finally pings
 `FF_PING_URL` — the heartbeat comes *after* the push so a rejected push stops the
 pings (the full contract is in [`pi/README.md`](pi/README.md)). Retries up to 3× on a
-transient failure. The script is in [`pi/update-fuel-prices.sh`](pi/update-fuel-prices.sh),
+transient failure, and no step can hang: each git command and the fetch itself is
+stopped at a time limit, because a run that never ends would hold the lock and skip
+every run after it. The script is in [`pi/update-fuel-prices.sh`](pi/update-fuel-prices.sh),
 identical to the live one. Scheduled in the user crontab:
 
 ```

@@ -20,6 +20,9 @@ contract the runner must honour, so the repo stays the source of truth for it.
    the run.
 5. **Only after all of that succeeded**: ping the heartbeat.
 
+No step may run for ever: every git command is stopped after 2 minutes and the fetch
+after 12 — see "No step may wait for ever" below.
+
 ## The heartbeat ping (step 5)
 
 ```sh
@@ -223,6 +226,37 @@ prices 52 seconds later.
 free, so there is no hurry — but a `git gc` by hand is owed at some point. It is a
 long, CPU-heavy job on a Pi: leave it until the power supply is sorted (see "Check the
 power while you're there" above), and hold the runner's lock while it starts.
+
+## No step may wait for ever (recorded 2026-12-18)
+
+The crontab runs the runner under a lock (`flock -n`), so a run that never finishes
+does not just lose its own hour: every later run finds the lock taken and exits
+without a word, until someone notices or the Pi restarts. Neither git nor Node puts a
+time limit of its own on a connection that is accepted and then goes quiet, so until
+2026-12-18 one stalled connection could have done exactly that. It never happened —
+this was closed because it was the last known way for the feed to stop silently.
+
+Three limits now, all on by default:
+
+| What | Limit | Where |
+|---|---|---|
+| One request to the Fuel Finder API (token or page) | 60 s | `REQUEST_TIMEOUT` in `scripts/build-prices.mjs` — a timed-out page is asked for again like any other bad page |
+| One git command | 2 min | `GIT_LIMIT` in the runner |
+| The whole price fetch | 12 min | `FETCH_LIMIT` in the runner — a backstop; normal is 1–5 minutes |
+
+A step stopped at its limit fails the attempt like any other error (`fuel.log` says
+"… was still running after Ns — stopped."), and the next attempt starts from a clean
+checkout as always. `curl` already had limits (`--max-time`).
+
+`FUEL_GIT_LIMIT` and `FUEL_FETCH_LIMIT` override the two runner limits **for testing
+only** — the crontab sets neither. Tested three ways: unit tests hold real connections
+open and silent (before the reply, and half-way through one) on Node 20 and 26;
+the sandbox gained a fetcher that hangs and a "GitHub" that accepts and says nothing,
+each stopped at its limit with the retry getting through (13 scenarios, 66 checks);
+and on the Pi a run with `FUEL_FETCH_LIMIT=5` was stopped three times by the real
+`timeout`, left no process, lock or stray file behind, and the ordinary run straight
+after pushed prices in 64 seconds. (That demonstration is the "all attempts failed"
+at 12:06 on 18 Dec in `fuel.log` — deliberate, not a fault.)
 
 ## The rest of the Pi setup
 

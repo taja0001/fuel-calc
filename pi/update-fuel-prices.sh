@@ -19,7 +19,23 @@ log(){ echo "$(date): $*"; }
 #   core.fsync=all
 #       a commit is on the card before git reports it done, so losing power a moment
 #       later cannot leave an empty object or ref behind.
-git(){ command git -c gc.auto=0 -c maintenance.auto=false -c core.fsync=all "$@"; }
+#
+# And no step may wait for ever. This script runs under a lock, so one that hangs would
+# quietly skip every later hourly run. git and node put no time limit of their own on
+# a connection that stalls, so each gets one here, in seconds. A step stopped at its
+# limit fails the attempt like any other error, and a lock file it leaves behind is
+# cleared at the start of the next one. The FUEL_* variables exist for testing only —
+# the crontab sets neither.
+GIT_LIMIT="${FUEL_GIT_LIMIT:-120}"       # any one git command; they normally take seconds
+FETCH_LIMIT="${FUEL_FETCH_LIMIT:-720}"   # the whole price fetch; normally 1-5 minutes
+stopped(){ [ "$1" -eq 124 ] || [ "$1" -eq 137 ]; }   # how timeout reports "I had to stop it"
+git(){
+  local rc
+  command timeout -k 10 "$GIT_LIMIT" git -c gc.auto=0 -c maintenance.auto=false -c core.fsync=all "$@"
+  rc=$?
+  if stopped "$rc"; then log "git $1 was still running after ${GIT_LIMIT}s — stopped." >&2; fi
+  return "$rc"
+}
 
 online(){ curl -sfI --max-time 10 https://github.com >/dev/null 2>&1; }
 tries=0
@@ -60,8 +76,12 @@ sync_checkout(){
 }
 
 run_once(){
+  local rc
   sync_checkout || return 1
-  node scripts/build-prices.mjs || return 1
+  timeout -k 15 "$FETCH_LIMIT" node scripts/build-prices.mjs
+  rc=$?
+  if stopped "$rc"; then log "the price fetch was still running after ${FETCH_LIMIT}s — stopped."; fi
+  [ "$rc" -eq 0 ] || return 1
   if [ -n "$(git status --porcelain data/)" ]; then
     git add data/
     git commit -m "chore: update fuel prices" --quiet || return 1

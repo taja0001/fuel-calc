@@ -208,7 +208,9 @@ verified properly rather than reasoned about:
 
 ## Ultra-review residue (folded in 2026-09-02 — the source file is now historical)
 
-- Pi fetcher fetch timeouts — pairs with Robustness 1 above; same fix session.
+- ~~Pi fetcher fetch timeouts~~ ✅ **DONE 18 Dec** — every API request, every git
+  command and the fetch as a whole now have a time limit (`pi/README.md`, "No step
+  may wait for ever").
 - Two unconfirmed contrast halves from the 19 Aug accessibility pass.
 - The four watch-list checks (see ultra-review-2026-08-19.md §watch-list) — cheap
   to re-run after any render() change; the 1 Sep flake proved the re-entrancy one

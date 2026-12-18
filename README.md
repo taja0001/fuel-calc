@@ -93,8 +93,13 @@ route for journey mode). Both are cookieless and need no key.
 Node 20+, no dependencies (uses the built-in `fetch`). It:
 
 1. Gets an OAuth token from Fuel Finder (`POST /api/v1/oauth/generate_access_token`).
-2. Pages through two endpoints until a page comes back empty: `/api/v1/pfs` for
-   station info (location, brand) and `/api/v1/pfs/fuel-prices` for prices.
+2. Pages through two endpoints until the feed answers 404 for the next page — its way
+   of saying "done": `/api/v1/pfs` for station info (location, brand) and
+   `/api/v1/pfs/fuel-prices` for prices. A page that comes back as a 5xx error, as no
+   reply, or as a 200 with no rows is asked for again (after 5, 15, 30 and 45
+   seconds) rather than ending the run: the feed has a bad minute most hours, and an
+   empty page is never the end of the data. If a page still fails, the run fails —
+   a short list is not published.
 3. Merges them by `node_id`, keeping open stations that have a location and at least
    one price.
 4. Discards records the feed gets wrong (see **Bad records** below).
@@ -271,10 +276,12 @@ export FF_CLIENT_SECRET=your_client_secret
 ```
 
 **`~/fuel/update-fuel-prices.sh`** — the hourly runner. Waits for the network (wakes
-idle wifi), then pulls, runs the fetcher, commits/pushes, and finally pings
+idle wifi), makes its checkout an exact copy of GitHub (so nothing a cut-off run left
+behind can block it), then runs the fetcher, commits/pushes, and finally pings
 `FF_PING_URL` — the heartbeat comes *after* the push so a rejected push stops the
 pings (the full contract is in [`pi/README.md`](pi/README.md)). Retries up to 3× on a
-transient failure. Scheduled in the user crontab:
+transient failure. The script is in [`pi/update-fuel-prices.sh`](pi/update-fuel-prices.sh),
+identical to the live one. Scheduled in the user crontab:
 
 ```
 0 * * * * /usr/bin/flock -n /tmp/fuel.lock /home/USER/fuel/update-fuel-prices.sh >> /home/USER/fuel/fuel.log 2>&1

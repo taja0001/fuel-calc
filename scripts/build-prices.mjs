@@ -58,29 +58,72 @@ async function getToken() {
   return token;
 }
 
-async function fetchAll(url, token, label) {
-  const all = [];
-  for (let batch = 1; batch <= 100; batch++) {
-    const r = await fetch(`${url}?batch-number=${batch}`, {
+// How long to wait before asking for the same page again, in order. Since 2026-11-19
+// the feed has a bad minute most hours: part-way through a fetch it answers 500 with a
+// GOV.UK "Maintainance" page, or 200 with no rows, and is fine again shortly after.
+// Until 2026-12-17 one such page threw the whole run away — a second full fetch on
+// about 60% of runs, and no update at all for the hour when the runner's three
+// attempts ran dry. Riding it out here costs a minute at worst.
+const RETRY_WAITS = [5, 15, 30, 45].map(s => s * 1000);
+
+// An error page is a screenful of HTML; its <title> tells the log all it needs.
+const brief = text => {
+  const title = /<title>\s*([^<]*?)\s*<\/title>/i.exec(text);
+  return (title ? title[1] : text.replace(/\s+/g, " ").trim()).slice(0, 120);
+};
+
+// One request for one page. Answers { rows }, { end: true }, or { problem } for a
+// reply worth asking for again. Throws only when asking again can't change the answer.
+async function askOnce(url, token, label, batch) {
+  let r, text;
+  try {
+    r = await fetch(`${url}?batch-number=${batch}`, {
       headers: { ...COMMON, "Authorization": `Bearer ${token}` },
     });
-    const text = await r.text();
-    // Asked for a page past the end, the API answers 404 "Requested batch N is not
-    // available" rather than an empty list — that's how it says "done", not a failure.
-    // Only past batch 1, so a 404 on the endpoint itself is still a real error.
-    if (r.status === 404 && batch > 1) {
+    text = await r.text();
+  } catch (e) {
+    return { problem: `no reply (${e.cause?.code || e.message})` };
+  }
+  // Asked for a page past the end, the API answers 404 "Requested batch N is not
+  // available" rather than an empty list — that's how it says "done", not a failure.
+  // Only past batch 1, so a 404 on the endpoint itself is still a real error.
+  if (r.status === 404 && batch > 1) return { end: true };
+  if (r.status >= 500 || r.status === 429) return { problem: `${r.status} ${brief(text)}` };
+  if (!r.ok) throw new Error(`${label} batch ${batch} failed: ${r.status} ${text.slice(0, 300)}`);
+  let j;
+  try { j = JSON.parse(text); }
+  catch { return { problem: `${r.status} but not JSON: ${brief(text)}` }; }
+  const rows = Array.isArray(j) ? j : j?.data;
+  if (Array.isArray(rows) && rows.length) return { rows };
+  // A page with no rows is NOT the end of the data — the 404 above is. Treating it as
+  // the end silently cut the list short whenever the feed sent one mid-fetch: 19 runs
+  // refused by the shrink guard, and one (2026-11-26 16:00) published 7,980 stations
+  // instead of about 8,100 because the missing last page was under the guard's 10%.
+  return { problem: `${r.status} but no rows: ${brief(text)}` };
+}
+
+async function fetchAll(url, token, label, waits = RETRY_WAITS) {
+  const all = [];
+  for (let batch = 1; batch <= 100; batch++) {
+    let got;
+    for (let tries = 0; ; tries++) {
+      got = await askOnce(url, token, label, batch);
+      if (!got.problem) break;
+      if (tries >= waits.length) {
+        throw new Error(`${label} batch ${batch} failed ${tries + 1} times, last: ${got.problem}`);
+      }
+      console.log(`  ${label}: batch ${batch} — ${got.problem}; asking again in ${waits[tries] / 1000}s`);
+      await sleep(waits[tries]);
+    }
+    if (got.end) {
       console.log(`  ${label}: no batch ${batch} — end of data (total ${all.length})`);
       break;
     }
-    if (!r.ok) throw new Error(`${label} batch ${batch} failed: ${r.status} ${text.slice(0, 300)}`);
-    const j = JSON.parse(text);
-    const arr = Array.isArray(j) ? j : (j?.data ?? []);
-    if (!arr.length) break;
-    all.push(...arr);
-    console.log(`  ${label}: batch ${batch} -> ${arr.length} (total ${all.length})`);
+    all.push(...got.rows);
+    console.log(`  ${label}: batch ${batch} -> ${got.rows.length} (total ${all.length})`);
     // Deliberately not stopping on a short page: that assumed every page holds exactly
     // 500, so one short-but-not-last page would have silently truncated the run. The
-    // 404 above is the real end marker, and it costs one extra request per endpoint.
+    // 404 is the real end marker, and it costs one extra request per endpoint.
     await sleep(150);
   }
   return all;
@@ -327,7 +370,7 @@ async function main() {
 // Exported for the unit tests; the env check lives in main() so importing this file
 // costs nothing and touches nothing. Run only when invoked directly — on the Pi,
 // exactly as before.
-export { extractPrices, hoursOf, toMinutes, locOf, round5 };
+export { extractPrices, hoursOf, toMinutes, locOf, round5, fetchAll };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(e => { console.error(e); process.exit(1); });

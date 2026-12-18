@@ -9,7 +9,9 @@ contract the runner must honour, so the repo stays the source of truth for it.
 ## What the runner does, in order
 
 1. Wait for the network (wakes idle wifi).
-2. `git pull` this repo.
+2. Make the checkout an exact copy of this repo on GitHub: clear any lock files a dead
+   git left behind, `git fetch`, then force `main` to `origin/main`. Deliberately not
+   `git pull` — see "When the checkout gets stuck" below.
 3. Run `node scripts/build-prices.mjs` (sourcing `~/fuel/secrets.env` first).
 4. If anything under `data/` changed: commit and push (`git add data/`, and the
    changed-check is `git status --porcelain data/` — since 2026-08-21 the fetcher
@@ -170,14 +172,7 @@ gone). The Pi 3 wants the official 5.1V 2.5A supply with its fixed cable.
 offline, every reboot restarts the clock from the last saved time, so it falls a little
 further behind each time. By the end of the six days it was hours slow.
 
-## Git's background housekeeping is off (recorded 2026-12-17, after 42 hours of stale prices)
-
-The Pi's checkout carries two local settings that a fresh clone will not have:
-
-```sh
-git config gc.auto 0
-git config maintenance.auto false
-```
+## When the checkout gets stuck (recorded 2026-12-17, after 42 hours of stale prices)
 
 **What went wrong on 2026-12-16.** At 01:00 the hourly `git pull` brought down that
 day's "rebuild area pages" commit — the 51st pack in the checkout, one over the limit
@@ -185,24 +180,49 @@ at which git tidies up after itself. Git started that tidy-up in the background 
 same second; it held the lock on `HEAD`, and the pull died with "cannot lock ref
 'HEAD'" after updating 121 files but before recording the new commit. Every run after
 that refused to pull ("Your index contains uncommitted changes") and gave up within 90
-seconds — the runner has no way out of that state by itself. Prices were stale from
-00:04 on 16 Dec to 18:03 on 17 Dec. With the two settings above, a pull no longer
-starts anything in the background, so the collision cannot happen again.
+seconds. The runner had no way out of that state by itself, so prices were stale from
+00:04 on 16 Dec to 18:03 on 17 Dec, when it was cleared by hand.
 
-**How to recognise and clear it.** `tail ~/fuel/fuel.log` shows that error every hour.
-In the checkout, under the runner's lock so the hourly run can't start mid-way:
+**What the runner does about it now (since 2026-12-17).** Three things, all in
+[`update-fuel-prices.sh`](update-fuel-prices.sh):
 
-```sh
-git diff --cached origin/main --stat     # empty = the staged files ARE the commit it was pulling
-git rev-list --count origin/main..HEAD   # 0 = nothing unpushed
-git reset --soft origin/main             # only if both hold: moves HEAD, touches no file
-```
+- Every attempt starts by making the checkout an exact copy of GitHub: lock files
+  under `.git` are removed, then `git fetch`, then `main` is forced to `origin/main`.
+  A pull cut off half-way, a lock from a git that died with the power, a half-written
+  `prices.json`, a commit that never got pushed, a detached `HEAD` — whatever the last
+  run left, this run starts clean, and says what it found in `fuel.log`.
+- Git never tidies up in the background: the script runs every git command with
+  `gc.auto=0` and `maintenance.auto=false`, so the collision above cannot happen.
+- Git writes with `core.fsync=all`: a commit is on the card before git reports it
+  done, so losing power a moment later cannot leave an empty object behind.
+
+The settings ride in the script, not the checkout's config, so a re-cloned repo gets
+them too. (The first two are also set in the Pi's checkout config, from the fix by
+hand on 17 Dec. Harmless, and no longer needed.)
+
+Tested twice: ten scenarios in a sandbox (the 16 Dec state, dead locks, an unpushed
+commit with the remote moved on, a truncated `prices.json`, a detached `HEAD`, all of
+them at once — 47 checks), then for real. On the Pi the 16 Dec state was put back
+deliberately, with a dead `HEAD.lock` beside it; the old `git pull` refused with the
+same error as before, and one run of the new script cleared both and pushed fresh
+prices 52 seconds later.
+
+**What follows from that.**
+
+- **Don't edit anything in the Pi's checkout.** The next run discards it. The checkout
+  is a mirror; change the repo on GitHub and the Pi picks it up.
+- A snapshot whose push failed is dropped rather than pushed late. The next run
+  publishes fresh prices anyway; the archive simply has no entry for that hour.
+- Using git in the checkout by hand? Hold the runner's lock while you do
+  (`flock /tmp/fuel.lock <command>`), or an hourly run may start underneath you.
+- If it ever sticks anyway, `tail ~/fuel/fuel.log` names the step that fails. The
+  previous runner is kept on the Pi as `~/fuel/update-fuel-prices.sh.bak-2026-12-17`.
 
 **What it costs.** Nothing tidies the checkout now. It grows by about 12 MB a day
 (5,100 loose objects and 51 packs on the day this was switched off) against 24 GB
 free, so there is no hurry — but a `git gc` by hand is owed at some point. It is a
 long, CPU-heavy job on a Pi: leave it until the power supply is sorted (see "Check the
-power while you're there" above).
+power while you're there" above), and hold the runner's lock while it starts.
 
 ## The rest of the Pi setup
 

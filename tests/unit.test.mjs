@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { extractPrices, hoursOf, toMinutes } from "../scripts/build-prices.mjs";
+import { extractPrices, hoursOf, toMinutes, fetchAll } from "../scripts/build-prices.mjs";
 import { dayRow } from "../scripts/build-index.mjs";
 import { recordCloses, histFor, attachHist, keyOf, loadState, saveState } from "../scripts/history.mjs";
 
@@ -219,4 +219,83 @@ test("history state: survives a save/load round-trip; corrupt or missing files s
   assert.equal(await loadState(join(dir, "missing.json")), null);
   await writeFile(path, "{ torn mid-writ");
   assert.equal(await loadState(path), null);
+});
+
+// fetchAll against a scripted feed: each entry answers one request, in order. The
+// replies are the ones the real feed sent during its bad minute (Nov-Dec 2026).
+const reply = (status, body) => ({
+  ok: status >= 200 && status < 300, status,
+  text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
+});
+const page = n => reply(200, { data: Array.from({ length: n }, (_, i) => ({ node_id: `s${i}` })) });
+const END = () => reply(404, { success: false, data: { message: "Requested batch is not available" } });
+const MAINTENANCE = () => reply(500,
+  '<!DOCTYPE html>\r\n<html lang="en" class="govuk-template">\r\n<head>\r\n' +
+  '    <meta charset="utf-8">\r\n    <title>Maintainance - GOV.UK</title>\r\n');
+const NO_WAIT = [0, 0];   // two retries per page, no real waiting
+
+async function feed(script) {
+  const realFetch = globalThis.fetch, realLog = console.log, asked = [];
+  globalThis.fetch = async url => {
+    asked.push(Number(new URL(url).searchParams.get("batch-number")));
+    const next = script.shift();
+    if (!next) throw new Error("the test feed ran out of replies");
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  console.log = () => {};
+  try {
+    return { rows: await fetchAll("https://feed.test/pfs", "token", "info", NO_WAIT), asked };
+  } catch (error) {
+    return { error, asked };
+  } finally {
+    globalThis.fetch = realFetch;
+    console.log = realLog;
+  }
+}
+
+test("fetchAll: a clean feed is read page by page until the 404 end marker", async () => {
+  const { rows, asked } = await feed([page(3), page(2), END()]);
+  assert.equal(rows.length, 5);
+  assert.deepEqual(asked, [1, 2, 3]);
+});
+
+test("fetchAll: a 500 maintenance page mid-fetch is asked for again, not fatal", async () => {
+  const { rows, asked } = await feed([page(3), MAINTENANCE(), page(2), END()]);
+  assert.equal(rows.length, 5);
+  assert.deepEqual(asked, [1, 2, 2, 3], "only the failed page is repeated");
+});
+
+test("fetchAll: an empty page on a 200 is a bad reply, not the end of the data", async () => {
+  const { rows, asked } = await feed([page(3), reply(200, { data: [] }), reply(200, {}), page(2), END()]);
+  assert.equal(rows.length, 5, "the silent truncation: this used to return 3");
+  assert.deepEqual(asked, [1, 2, 2, 2, 3]);
+});
+
+test("fetchAll: a page that stays empty fails the run rather than publishing a short list", async () => {
+  const empty = () => reply(200, { data: [] });
+  const { error, asked } = await feed([page(3), empty(), empty(), empty()]);
+  assert.match(error.message, /info batch 2 failed 3 times, last: 200 but no rows/);
+  assert.deepEqual(asked, [1, 2, 2, 2]);
+});
+
+test("fetchAll: a feed that stays down gives up, naming the page and the error page's title", async () => {
+  const { error } = await feed([MAINTENANCE(), MAINTENANCE(), MAINTENANCE()]);
+  assert.match(error.message, /info batch 1 failed 3 times, last: 500 Maintainance - GOV\.UK$/);
+});
+
+test("fetchAll: a dropped connection or a non-JSON 200 is asked for again", async () => {
+  const dropped = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+  const { rows, asked } = await feed([dropped, reply(200, "<html>oops</html>"), page(4), END()]);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(asked, [1, 1, 1, 2]);
+});
+
+test("fetchAll: a 404 on page 1, or a 401 anywhere, is raised at once — asking again won't help", async () => {
+  const first = await feed([END()]);
+  assert.match(first.error.message, /info batch 1 failed: 404/);
+  assert.deepEqual(first.asked, [1]);
+  const denied = await feed([page(3), reply(401, { message: "token expired" })]);
+  assert.match(denied.error.message, /info batch 2 failed: 401/);
+  assert.deepEqual(denied.asked, [1, 2]);
 });

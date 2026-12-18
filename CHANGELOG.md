@@ -5,6 +5,61 @@ data, not changes, and aren't listed — there are hundreds of them by now.
 
 ---
 
+## 2026-12-17
+
+**Forty-two hours of stale prices: git tripped over its own housekeeping.** No price
+push landed between 00:04 on 16 December and 18:03 on the 17th. At 01:00 the Pi's
+hourly `git pull` brought down the daily area-pages commit — the 51st pack in its
+checkout, one past the point where git starts tidying up in the background. The
+tidy-up took the lock on `HEAD` in the same second, the pull died after updating 121
+files but before recording the commit, and every run after that refused to pull:
+"Your index contains uncommitted changes", ninety seconds, give up, forty-one times.
+Cleared by hand — the half-applied files were identical to the commit being pulled,
+so nothing was lost — and the next run pushed 8,132 stations by itself, validator
+green. The wifi, the token and the SD card were never at fault.
+
+**The runner can no longer be left stuck by its own checkout.**
+`update-fuel-prices.sh` now starts every attempt by making the checkout an exact copy
+of GitHub — dead lock files removed, `git fetch`, `main` forced to `origin/main` —
+instead of `git pull`. Whatever a cut-off run leaves behind (a half-applied pull, a
+lock from a git that died with the power, a truncated `prices.json`, an unpushed
+commit, a detached `HEAD`) is gone at the start of the next one, and `fuel.log` says
+what was found. The script also carries its git settings with it: background
+housekeeping off, so the collision above cannot recur, and `core.fsync=all`, so a
+commit is on the card before git calls it done. Tested twice: ten scenarios in a
+sandbox (47 checks), then for real — the 16 Dec state put back on the Pi with a dead
+`HEAD.lock` beside it, one run, fresh prices pushed 52 seconds later. The script in
+the repo is now byte-identical to the live one. The costs are written down in
+`pi/README.md` ("When the checkout gets stuck"): nothing tidies the checkout any more
+(a `git gc` by hand is owed), an unpushed snapshot is dropped rather than pushed
+late, and nothing should ever be edited in the Pi's checkout.
+
+**One bad page from the feed no longer throws the run away.** Since 19 November the
+Fuel Finder API has had a bad minute at the top of most hours: part-way through a
+fetch it answers 500 with a GOV.UK "Maintainance" page, or 200 with no rows. The
+fetcher treated the first as fatal — a second full fetch on about 60% of runs, and
+seven hours lost outright when all three attempts failed — and the second as the end
+of the data, which silently cut the list short: 19 runs refused by the shrink guard,
+and one (26 November, 16:00) published 7,980 stations instead of about 8,100 because
+the missing last page fell under the guard's 10%. Now a 5xx, a dropped connection or
+an empty page is asked for again (after 5, 15, 30 and 45 seconds), only the feed's
+404 ends the data, and a page that never recovers fails the run instead of
+shortening the list. Seven unit tests replay the replies the real feed sent.
+Then tried against the live feed at 19:00, in a scratch folder on the Pi and publishing
+nothing: all 34 pages, 8,132 stations, the same as the real run that followed. The
+feed behaved that hour, so the retry itself has so far been exercised only by the
+tests.
+
+**Still open: the Pi keeps resetting.** The outage was the last of several things
+going wrong. September and October lost one hour between them; the week of 7 December
+lost ten. The Pi restarted itself 31 times between 7 and 16 December — 17 of them on
+the 10th — most stamped within minutes of the hour, when the fetch runs and it draws
+most power, and it still reads under-voltage (`throttled=0x50005`). It needs the
+official 5.1V 2.5A supply; until then every reset is another chance of a corrupted
+file. The gap itself (16–17 Dec) is a real outage in the price archive.
+
+---
+
 ## 2026-11-16
 
 **Six days of stale prices: the Pi forgot its wifi.** No price push landed between

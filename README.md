@@ -266,6 +266,14 @@ things cover it:
   emails you. A failed ping never fails the run. The exact runner step is in
   [`pi/README.md`](pi/README.md).
 
+  **Turn on the repeat emails.** A healthchecks.io alert is one-shot: one email when
+  the check goes down, then nothing, however long it stays down. That is how a long
+  outage goes unnoticed: in late 2026 the alert email arrived, was missed, and
+  nothing followed it. In healthchecks.io, Account Settings → Email Reports has a reminder
+  that repeats hourly or daily for as long as any check is down — set it to hourly.
+  Pause the check before planned work on the Pi, or the reminders will arrive for that
+  too.
+
 ## The Raspberry Pi
 
 Three things live on the Pi, outside this repo (they hold secrets or are host-specific):

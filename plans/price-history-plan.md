@@ -17,6 +17,12 @@
 > path), with the validator extended per step 6. `h` (days held) was dropped as
 > redundant: `pu` already publishes it. What remains of this plan is §7 — the
 > offline analysis — which still waits on a falling market.
+>
+> **Update 2026-12-18: §7 has been run.** The falling market arrived (unleaded peaked
+> at 174.9p on 4 Oct and was 148.2p by 18 Dec), so the archive finally held a full
+> cycle. The findings are in §7a; the scripts are `scripts/analysis/extract.mjs` and
+> `analyse.mjs`. One question is left open, and it cannot be answered from the
+> archive alone: whether pump prices lagged *wholesale* costs on the way down.
 
 Every hour the Pi commits `data/prices.json` only when a price actually changed. That
 makes the git history an accidental archive of every price move on ~8,000 UK
@@ -151,6 +157,65 @@ Not shipped to the site — run locally against the archive:
 5. **Backtest the app's own advice.** Given a fill every N days, how much would
    following the true-cost ranking actually have saved against filling up at the
    nearest forecourt? That's the number that justifies the whole project.
+
+## 7a. What the analysis found (2026-12-18)
+
+**The data.** 1 Aug – 18 Dec 2026: 3,014 hourly snapshots over 135 days (10–15 Nov are
+missing — the Pi was offline), 405,825 price changes in unleaded (E10) and diesel (B7)
+across about 7,900 forecourts. Change times come from the feed's own `pu` stamp, which
+checks out: 99.8% of changes seen between two hourly snapshots were stamped inside that
+hour. Unleaded went 160.6p → 174.9p (4 Oct) → 148.2p; diesel 179.9p → 200.0p → 181.0p.
+
+**1. Rockets and feathers — the 30:1 was the market, not a law.** In the rising phase
+(31 Aug – 4 Oct) unleaded rises outnumbered falls 15 to 1; in the falling phase falls
+outnumbered rises 18 to 1 (diesel: 17:1 and 13:1). The steps are the same size both
+ways — unleaded median 1.0p, mean 1.84p up against 1.81p down — and so is the top
+speed: +5.2p in the fastest week up, −5.3p in the fastest week down. What differs is
+the timing at the turn. 89% of forecourts had raised within a week of 31 Aug; after
+the peak only 29% had cut within a week, 50% within two and 81% within four. But the
+national average itself only came off 0.2p in that first week and 2.7p in four, so
+this is forecourts following a market that eased slowly, not proof they dragged their
+feet. Telling those apart needs the wholesale price and the duty changes, neither of
+which is in the archive. **Open.**
+
+**2. Who moves first — oil brands up, supermarkets down.** On the way up the oil
+brands led: Shell was half-way through its rise on 7 Sep, BP and Texaco on the 9th,
+Esso and Jet on the 10th, Asda and Sainsbury's on the 11th, Morrisons on the 12th,
+Tesco on the 14th. On the way down the supermarkets cut first: Sainsbury's was 2p off
+its peak by 13 Oct, Morrisons by 21 Oct, Asda by 26 Oct, Esso, BP and Jet by the 27th,
+Tesco by the 29th, Shell last on the 30th. Shell also peaked a week after everyone
+else (11 Oct) and was last to the half-way point of the fall. Day to day the two
+groups move together (same-day correlation 0.93, no lead either way at one day), and
+the supermarket discount held at 3.0–3.5p through the whole cycle.
+
+**3. Day and hour — weekdays, and two bulk-repricing hours.** Mondays to Fridays each
+see 15–20% of the week's changes, Saturdays 8–9%, Sundays 5–6%. By hour, 15:00 and
+23:00 stand out (12% and 11% of all changes) and both are chains repricing in bulk:
+Tesco makes 26% of its changes in the 15:00 hour and Esso 21%; Morrisons makes 32% of
+its changes in the 23:00 hour and Esso 26%. Almost nothing moves between midnight and
+05:00. **There is no cheap day of the week**: by weekday the national average sits
+within 0.04p of its own seven-day mean.
+
+**4. Regions — Northern Ireland is persistently cheaper.** Unleaded there averaged
+6.4–10.0p below England in every month (diesel 6.2–11.2p), and the gap widened as
+prices fell. Scotland runs about 1p above England, Wales 1–2p below, London 0.6–2.0p
+above the rest of England. Motorway services charge 17–21p more. Across postcode areas
+with 20 or more forecourts the spread is 16.4p (last 30 days): cheapest BT 144.6p, BL
+150.5p, WF 150.6p, NE 150.7p; dearest PA 161.0p, SW 160.2p, W 158.5p, SG 158.4p. The
+ranking persists (rank correlation 0.65 between August and the last 30 days). Nations
+are assigned by postcode area, so border areas are approximate.
+
+**5. The backtest — about £1.46 a fill.** 3,000 synthetic homes placed 0.5–3 miles
+from a forecourt, one fill on each of 19 Saturdays, the app's defaults (37.5 L, 46 mpg,
+8-mile radius) and its own fallback distance rule (straight line × 1.3). Against always
+using the nearest forecourt, the true-cost pick saved a mean £1.46 a fill (median
+£1.02; one fill in ten saved £3.58 or more). The nearest forecourt was already the
+best pick in 23% of fills. At a fill a week that is £76 a year (median home £62, one
+home in four £110 or more); at a fill a fortnight, about £38. Against simply taking
+the lowest pump price in range, true cost is worth £0.37 a fill at 8 miles and £1.21
+at 15, where the lowest price is the wrong pick 65% of the time. Caveats: the homes
+are synthetic, the distances are not road distances, opening hours are ignored, and
+motorway services are excluded.
 
 ## 8. Build order, when the time comes
 
